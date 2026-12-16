@@ -1,0 +1,22 @@
+# Gradle / Kotlin 本地缓存
+.gradle/
+.kotlin/
+
+# 本地 SDK 路径（不要提交）
+local.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# 构建产物
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 二进制交付物（请走网盘/Release 分发）
+*.apk
+*.nap

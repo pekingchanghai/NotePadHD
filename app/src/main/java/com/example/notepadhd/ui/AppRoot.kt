@@ -1,0 +1,397 @@
+package com.example.notepadhd.ui
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+import com.example.notepadhd.R
+import com.example.notepadhd.data.DocumentRef
+import com.example.notepadhd.data.SyntaxType
+import com.example.notepadhd.ui.components.EditorView
+import com.example.notepadhd.ui.screens.FileBrowserPanel
+import com.example.notepadhd.ui.screens.FindBar
+import com.example.notepadhd.ui.screens.SearchResultsPanel
+import com.example.notepadhd.ui.screens.SettingsPanel
+import kotlinx.coroutines.launch
+
+/**
+ * 应用主布局：横屏平板 = 左侧文件树 + 右侧编辑区（标签栏 / 查找栏 / 编辑器 / 底部结果面板）。
+ * 竖屏时左侧面板可折叠，功能不缺失。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AppRoot(
+    vm: MainViewModel,
+    onPickSafFile: () -> Unit,
+    onPickSafTree: () -> Unit,
+    onPickSaveAs: (com.example.notepadhd.text.DocumentModel) -> Unit,
+    hasFileAccess: Boolean = true,
+    onRequestFileAccess: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var showGoto by remember { mutableStateOf(false) }
+    var gotoInput by remember { mutableStateOf("1") }
+    var menuTab by remember { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(Unit) {
+        vm.scrollTo.collect { line ->
+            try { listState.animateScrollToItem(line.coerceAtLeast(0)) } catch (_: Exception) {}
+        }
+    }
+    LaunchedEffect(vm.gotoLineRequest) {
+        if (vm.gotoLineRequest) {
+            showGoto = true
+            vm.gotoLineRequest = false
+        }
+    }
+    LaunchedEffect(vm.saveAsRequest) {
+        vm.saveAsRequest?.let { model ->
+            onPickSaveAs(model)
+            vm.saveAsRequest = null
+        }
+    }
+
+    Row(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (vm.leftPanel != MainViewModel.Panel.NONE) {
+            FileBrowserPanel(
+                recent = vm.recent,
+                onOpen = { vm.openDocument(it) },
+                onPickSafTree = onPickSafTree,
+                onPickSafFile = onPickSafFile,
+                onSelectSearchDir = { path, uri ->
+                    vm.setSearchDir(path, uri)
+                    vm.toast("已选择搜索目录：${path ?: "SAF 文件夹"}")
+                },
+                hasFileAccess = hasFileAccess,
+                onRequestFileAccess = onRequestFileAccess,
+                modifier = Modifier.width(300.dp)
+            )
+            Box(Modifier.width(1.dp).fillMaxSize().background(MaterialTheme.colorScheme.outline))
+        }
+
+        Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+            // ---- 工具栏 ----
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                IconButton(onClick = { vm.toggleLeftPanel() }) {
+                    Icon(
+                        Icons.Default.Menu,
+                        contentDescription = if (vm.leftPanel == MainViewModel.Panel.NONE)
+                            "显示左侧文件夹栏" else "隐藏左侧文件夹栏"
+                    )
+                }
+                IconButton(onClick = { vm.newDocument() }) {
+                    Icon(Icons.Default.Add, contentDescription = "新建")
+                }
+                IconButton(onClick = { vm.showLeftPanel() }) {
+                    Icon(painterResource(R.drawable.ic_folder_open), contentDescription = "打开")
+                }
+                IconButton(onClick = { vm.saveActive() }) {
+                    Icon(painterResource(R.drawable.ic_save), contentDescription = "保存")
+                }
+                TextButton(onClick = { vm.openFind(MainViewModel.FindMode.FIND) }) { Text("查找") }
+                TextButton(onClick = { vm.openFind(MainViewModel.FindMode.REPLACE) }) { Text("替换") }
+                TextButton(onClick = { vm.openFind(MainViewModel.FindMode.FIND_IN_FILES) }) { Text("Find in Files") }
+                TextButton(onClick = { vm.gotoLineRequest = true }) { Text("跳转行") }
+                Row(Modifier.weight(1f)) {}
+                IconButton(onClick = { vm.showSettings = true }) {
+                    Icon(Icons.Default.Settings, contentDescription = "设置")
+                }
+            }
+
+            // ---- 标签栏 ----
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                vm.tabs.forEachIndexed { index, tab ->
+                    val active = index == vm.activeIndex
+                    Box {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .height(36.dp)
+                                .background(
+                                    if (active) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                                .combinedClickable(
+                                    onClick = { vm.selectTab(index) },
+                                    onLongClick = { menuTab = index }
+                                )
+                                .padding(horizontal = 10.dp)
+                        ) {
+                            Text(
+                                text = "${if (tab.isDirty) "*" else ""}${tab.ref.displayName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 160.dp)
+                            )
+                            TextButton(onClick = { vm.requestClose(index) }) { Text("×") }
+                        }
+                        DropdownMenu(
+                            expanded = menuTab == index,
+                            onDismissRequest = { menuTab = null }
+                        ) {
+                            DropdownMenuItem(text = { Text("关闭") }, onClick = {
+                                menuTab = null; vm.requestClose(index)
+                            })
+                            DropdownMenuItem(text = { Text("关闭其他") }, onClick = {
+                                menuTab = null; vm.closeOthers(index)
+                            })
+                            DropdownMenuItem(text = { Text("保存") }, onClick = {
+                                menuTab = null; vm.selectTab(index); vm.saveActive()
+                            })
+                            DropdownMenuItem(
+                                text = { Text("另存为") },
+                                onClick = { vm.saveAsRequest = tab; menuTab = null }
+                            )
+                        }
+                    }
+                }
+                IconButton(onClick = { vm.newDocument() }) {
+                    Icon(Icons.Default.Add, contentDescription = "新建标签")
+                }
+            }
+
+            if (vm.showFindBar) FindBar(vm)
+
+            // ---- 编辑区 + 可拖动横向分栏的结果面板 ----
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val density = LocalDensity.current
+                val areaHeightPx = constraints.maxHeight.coerceAtLeast(1)
+                if (vm.showResultsPanel) {
+                    val resultPx = (areaHeightPx * vm.resultsPanelWeight).roundToInt()
+                        .coerceIn(72, (areaHeightPx - 120).coerceAtLeast(72))
+                    val editorPx = (areaHeightPx - resultPx).coerceAtLeast(1)
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        EditorArea(
+                            vm = vm,
+                            listState = listState,
+                            modifier = Modifier.fillMaxWidth().height(with(density) { editorPx.toDp() })
+                        )
+                        // 分隔条：向上拖 = 结果面板更高，向下拖 = 正文更高
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(12.dp)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .pointerInput(areaHeightPx) {
+                                    detectVerticalDragGestures { change, dy ->
+                                        change.consume()
+                                        vm.updateResultsPanelWeight(vm.resultsPanelWeight - dy / areaHeightPx)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(MaterialTheme.colorScheme.outline)
+                            )
+                        }
+                        SearchResultsPanel(
+                            vm = vm,
+                            modifier = Modifier.height(with(density) { resultPx.toDp() })
+                        )
+                    }
+                } else {
+                    EditorArea(vm = vm, listState = listState, modifier = Modifier.fillMaxSize())
+                }
+            }
+        }
+    }
+
+    // ---- 未保存确认 ----
+    vm.pendingCloseIndex?.let { idx ->
+        val name = vm.tabs.getOrNull(idx)?.ref?.displayName ?: ""
+        AlertDialog(
+            onDismissRequest = { vm.pendingCloseIndex = null },
+            title = { Text("文件未保存") },
+            text = { Text("「$name」有未保存的修改，是否保存？") },
+            confirmButton = { TextButton(onClick = { vm.confirmClosePending(true) }) { Text("保存") } },
+            dismissButton = {
+                TextButton(onClick = { vm.confirmClosePending(false) }) { Text("不保存") }
+            },
+        )
+    }
+
+    // ---- 跳转行 ----
+    if (showGoto) {
+        AlertDialog(
+            onDismissRequest = { showGoto = false },
+            title = { Text("跳转到行") },
+            text = {
+                OutlinedTextField(
+                    value = gotoInput,
+                    onValueChange = { gotoInput = it },
+                    label = { Text("行号（1 - ${vm.activeTab?.lineCount ?: 1}）") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    gotoInput.toIntOrNull()?.let { vm.gotoLine(it) }
+                    showGoto = false
+                }) { Text("跳转") }
+            },
+            dismissButton = { TextButton(onClick = { showGoto = false }) { Text("取消") } }
+        )
+    }
+
+    // ---- 设置 ----
+    if (vm.showSettings) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x88000000))
+                .clickable { vm.showSettings = false }
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxSize()
+                    .width(430.dp)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .clickable(enabled = false) {}
+            ) {
+                SettingsPanel(
+                    settings = vm.settings,
+                    onChange = { transform -> vm.updateSettings(transform) },
+                    onClose = { vm.showSettings = false }
+                )
+            }
+        }
+    }
+
+    // ---- 提示 ----
+    vm.message?.let { msg ->
+        Box(
+            modifier = Modifier.fillMaxSize().padding(bottom = 48.dp),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Text(
+                msg,
+                color = Color.White,
+                modifier = Modifier
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.92f))
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+            )
+        }
+    }
+}
+
+/** 编辑区（有标签渲染编辑器，无标签显示空状态），供分栏/非分栏两种布局复用。 */
+@Composable
+private fun EditorArea(
+    vm: MainViewModel,
+    listState: LazyListState,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        val tab = vm.activeTab
+        if (tab != null) {
+            val syntax = remember(tab.ref.displayName) { SyntaxType.fromFileName(tab.ref.displayName) }
+            EditorView(
+                tab = tab,
+                syntax = syntax,
+                settings = vm.settings,
+                matches = vm.matches,
+                currentMatch = vm.currentMatch,
+                listState = listState,
+                scrollToFlow = vm.scrollTo,
+                onFontSizeChange = { size -> vm.updateSettings { it.copy(fontSize = size) } },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            EmptyEditor(vm)
+        }
+    }
+}
+
+@Composable
+private fun EmptyEditor(vm: MainViewModel) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(Icons.Default.Search, contentDescription = null,
+            modifier = Modifier.height(64.dp).width(64.dp), tint = MaterialTheme.colorScheme.primary)
+        Text("NotePad HD", style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.primary)
+        Text("安卓平板本地文本编辑器 · Notepad++ 风格", style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = { vm.newDocument() }) { Text("新建文档") }
+        TextButton(onClick = { vm.showLeftPanel() }) { Text("打开左侧文件树") }
+        Text("快捷键：Ctrl+N 新建 / Ctrl+O 打开 / Ctrl+S 保存 / Ctrl+F 查找 / Ctrl+H 替换",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
