@@ -1,23 +1,31 @@
 package com.example.notepadhd.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,10 +33,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.notepadhd.ui.MainViewModel
 import com.example.notepadhd.ui.components.ScrollbarIndicator
@@ -36,18 +50,54 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * 顶部查找栏：模式切换（查找 / 替换 / 在文件中查找）+ 三个搜索选项 + 操作按钮。
- * SearchOptions 语义与 Notepad++ 完全一致（大小写 / 全字 / 正则）。
+ * 悬浮查找窗（Notepad++ 风格）：半透明卡片，可按顶部横条拖拽到屏幕任意位置。
+ * - 模式：查找 / 替换 / 在文件中查找；
+ * - 范围：当前文档 / 所有打开的文档（查找与替换共用）；
+ * - 查找文本带历史下拉，最近 20 条可点选回填；
+ * - 搜索选项语义与 NPP 一致（大小写 / 全字 / 正则）。
+ *
+ * 位置由 [MainViewModel.findBarOffsetX]/[findBarOffsetY] 保存（屏幕像素），跨开关保持。
  */
 @Composable
 fun FindBar(vm: MainViewModel, modifier: Modifier = Modifier) {
+    var historyExpanded by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .offset { IntOffset(vm.findBarOffsetX.roundToInt(), vm.findBarOffsetY.roundToInt()) }
+            .widthIn(min = 360.dp, max = 960.dp)
+            .background(
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                RoundedCornerShape(12.dp)
+            )
+            .border(
+                1.dp,
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                RoundedCornerShape(12.dp)
+            )
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // 顶部拖拽手柄：按住此行可把窗口拖到任意位置
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        vm.setFindBarOffset(
+                            vm.findBarOffsetX + dragAmount.x,
+                            (vm.findBarOffsetY + dragAmount.y).coerceAtLeast(0f)
+                        )
+                    }
+                }
+        ) {
+            Text(
+                "⠿",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(end = 6.dp)
+            )
             ModeTab("查找", vm.findMode == MainViewModel.FindMode.FIND) {
                 vm.findMode = MainViewModel.FindMode.FIND
             }
@@ -59,7 +109,21 @@ fun FindBar(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
             Row(modifier = Modifier.weight(1f)) {}
             IconButton(onClick = { vm.showFindBar = false }) {
-                Icon(Icons.Default.Close, contentDescription = "关闭查找栏")
+                Icon(Icons.Default.Close, contentDescription = "关闭查找窗")
+            }
+        }
+
+        // 范围选择（查找 / 替换模式）
+        if (vm.findMode != MainViewModel.FindMode.FIND_IN_FILES) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("范围：", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ScopeTab("当前文档", vm.findScope == MainViewModel.FindScope.CURRENT_DOC) {
+                    vm.findScope = MainViewModel.FindScope.CURRENT_DOC
+                }
+                ScopeTab("所有打开的文档", vm.findScope == MainViewModel.FindScope.ALL_OPEN_DOCS) {
+                    vm.findScope = MainViewModel.FindScope.ALL_OPEN_DOCS
+                }
             }
         }
 
@@ -72,7 +136,6 @@ fun FindBar(vm: MainViewModel, modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .weight(1f)
                         .clickable {
-                            // 目录选择由左侧文件面板完成；这里给出提示
                             vm.toast("请在左侧文件面板点击文件夹的「搜索」按钮选择目录")
                         }
                 )
@@ -80,14 +143,37 @@ fun FindBar(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = vm.query,
-                onValueChange = { vm.query = it },
-                label = { Text(if (vm.findMode == MainViewModel.FindMode.FIND_IN_FILES) "查找内容（正则可用）" else "查找") },
-                singleLine = true,
-                modifier = Modifier.weight(2f),
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) }
-            )
+            Box(modifier = Modifier.weight(2f)) {
+                OutlinedTextField(
+                    value = vm.query,
+                    onValueChange = { vm.query = it },
+                    label = { Text(if (vm.findMode == MainViewModel.FindMode.FIND_IN_FILES) "查找内容（正则可用）" else "查找") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        IconButton(onClick = { historyExpanded = true }) {
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = "查找历史")
+                        }
+                    }
+                )
+                DropdownMenu(
+                    expanded = historyExpanded,
+                    onDismissRequest = { historyExpanded = false },
+                    modifier = Modifier.widthIn(min = 200.dp, max = 420.dp)
+                ) {
+                    if (vm.searchHistory.isEmpty()) {
+                        DropdownMenuItem(text = { Text("暂无历史记录") }, onClick = { historyExpanded = false })
+                    } else {
+                        vm.searchHistory.forEach { h ->
+                            DropdownMenuItem(
+                                text = { Text(h, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                onClick = { vm.query = h; historyExpanded = false }
+                            )
+                        }
+                    }
+                }
+            }
             OptionCheck("区分大小写", vm.matchCase) { vm.matchCase = it }
             OptionCheck("全字匹配", vm.wholeWord) { vm.wholeWord = it }
             OptionCheck("正则表达式", vm.regexMode) { vm.regexMode = it }
@@ -120,7 +206,9 @@ fun FindBar(vm: MainViewModel, modifier: Modifier = Modifier) {
                     Button(onClick = { vm.moveMatch(-1) }, modifier = Modifier.padding(start = 8.dp)) { Text("上一个") }
                     Button(onClick = { vm.moveMatch(1) }, modifier = Modifier.padding(start = 8.dp)) { Text("下一个") }
                     Text(
-                        if (vm.matches.isEmpty()) "无匹配" else "${vm.currentMatch + 1}/${vm.matches.size}",
+                        if (vm.findScope == MainViewModel.FindScope.ALL_OPEN_DOCS)
+                            "${vm.fifResults.size} 处"
+                        else if (vm.matches.isEmpty()) "无匹配" else "${vm.currentMatch + 1}/${vm.matches.size}",
                         modifier = Modifier.padding(start = 12.dp),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -151,6 +239,18 @@ private fun ModeTab(label: String, active: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
+private fun ScopeTab(label: String, active: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        style = if (active) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    )
+}
+
+@Composable
 private fun OptionCheck(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -175,12 +275,13 @@ fun SearchResultsPanel(vm: MainViewModel, modifier: Modifier = Modifier) {
     val resultScope = vm.resultScope
     val itemCount = when (resultScope) {
         MainViewModel.ResultScope.CURRENT_DOC -> vm.matches.size
-        MainViewModel.ResultScope.FIND_IN_FILES -> vm.fifResults.size
+        MainViewModel.ResultScope.FIND_IN_FILES, MainViewModel.ResultScope.ALL_OPEN_DOCS -> vm.fifResults.size
         MainViewModel.ResultScope.NONE -> 0
     }
     val title = when (resultScope) {
         MainViewModel.ResultScope.CURRENT_DOC -> "当前文档查找结果（$itemCount）"
         MainViewModel.ResultScope.FIND_IN_FILES -> "在文件中查找结果（$itemCount）"
+        MainViewModel.ResultScope.ALL_OPEN_DOCS -> "所有打开文档查找结果（$itemCount）"
         MainViewModel.ResultScope.NONE -> "查找结果"
     }
 
@@ -211,38 +312,29 @@ fun SearchResultsPanel(vm: MainViewModel, modifier: Modifier = Modifier) {
                             MainViewModel.ResultScope.CURRENT_DOC ->
                                 itemsIndexed(vm.matches) { index, m ->
                                     val preview = vm.activeTab?.getLine(m.lineIndex).orEmpty()
+                                    val isCurrent = index == vm.currentMatch
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .background(
+                                                if (isCurrent) MaterialTheme.colorScheme.primaryContainer
+                                                else androidx.compose.ui.graphics.Color.Transparent
+                                            )
                                             .clickable { vm.jumpToMatch(m, index) }
                                             .padding(horizontal = 12.dp, vertical = 7.dp)
                                     ) {
-                                        Row {
-                                            Text(
-                                                "第 ${m.lineIndex + 1} 行  列 ${m.startColumn + 1}",
-                                                color = if (index == vm.currentMatch)
-                                                    MaterialTheme.colorScheme.primary
-                                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
-                                            if (index == vm.currentMatch) {
-                                                Text(
-                                                    "  ● 当前",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
                                         Text(
                                             preview,
                                             style = MaterialTheme.typography.bodySmall,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = if (isCurrent) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
-                            MainViewModel.ResultScope.FIND_IN_FILES ->
+                            MainViewModel.ResultScope.FIND_IN_FILES,
+                            MainViewModel.ResultScope.ALL_OPEN_DOCS ->
                                 itemsIndexed(vm.fifResults) { _, hit ->
                                     Column(
                                         modifier = Modifier
@@ -250,18 +342,11 @@ fun SearchResultsPanel(vm: MainViewModel, modifier: Modifier = Modifier) {
                                             .clickable { vm.jumpToHit(hit) }
                                             .padding(horizontal = 12.dp, vertical = 7.dp)
                                     ) {
-                                        Row {
-                                            Text(
-                                                "${hit.filePath}:${hit.lineNumber}",
-                                                color = MaterialTheme.colorScheme.primary,
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
-                                            Text(
-                                                "  列 ${hit.column + 1}",
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
+                                        Text(
+                                            hit.filePath,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
                                         Text(
                                             hit.preview,
                                             style = MaterialTheme.typography.bodySmall,

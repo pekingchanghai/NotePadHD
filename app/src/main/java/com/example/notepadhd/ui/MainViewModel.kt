@@ -45,11 +45,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var showSettings by mutableStateOf(false)
     var showFindBar by mutableStateOf(false)
     var findMode by mutableStateOf(FindMode.FIND)   // FIND / REPLACE / FIND_IN_FILES
+    /** 查找范围：仅当前文档 / 所有已打开的文档（Find in Files 为磁盘目录搜索，单独成模式）。 */
+    var findScope by mutableStateOf(FindScope.CURRENT_DOC)
 
     enum class FindMode { FIND, REPLACE, FIND_IN_FILES }
+    enum class FindScope { CURRENT_DOC, ALL_OPEN_DOCS }
+
+    // ---- 悬浮查找窗位置（屏幕像素，可拖拽，跨开关保持）----
+    var findBarOffsetX by mutableStateOf(0f)
+        private set
+    var findBarOffsetY by mutableStateOf(0f)
+        private set
+    var findBarInitialized by mutableStateOf(false)
+        private set
+
+    fun setFindBarOffset(x: Float, y: Float) {
+        findBarOffsetX = x.coerceAtLeast(0f)
+        findBarOffsetY = y.coerceAtLeast(0f)
+        findBarInitialized = true
+    }
 
     // ---- 查找结果分栏（横向切分：上正文 / 下结果）----
-    enum class ResultScope { NONE, CURRENT_DOC, FIND_IN_FILES }
+    enum class ResultScope { NONE, CURRENT_DOC, FIND_IN_FILES, ALL_OPEN_DOCS }
     var resultScope by mutableStateOf(ResultScope.NONE)
         private set
     var showResultsPanel by mutableStateOf(false)
@@ -121,6 +138,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val activeTab: DocumentModel? get() = tabs.getOrNull(activeIndex)
 
     val recent get() = store.recent
+
+    /** 查找历史（最近使用过的查找文本，供下拉选择）。 */
+    val searchHistory get() = store.searchHistory
 
     fun setSearchDir(path: String?, uri: String?) {
         searchDirPath = path
@@ -318,10 +338,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** @param openResults 是否打开下方结果分栏（工具栏「查找全部」传 true）。 */
     fun runFind(openResults: Boolean = false) {
+        if (query.isEmpty()) { searchError = "请输入查找内容"; return }
+        if (findScope == FindScope.ALL_OPEN_DOCS) {
+            runFindAllOpen()
+            return
+        }
         val tab = activeTab
         if (tab == null) { searchError = "没有打开的文档"; return }
-        if (query.isEmpty()) { searchError = "请输入查找内容"; return }
         searchError = ""
+        store.addSearchHistory(query)
         viewModelScope.launch {
             matches = tab.findAll(query, currentOptions(), settings.searchMaxResults)
             currentMatch = if (matches.isEmpty()) -1 else 0
@@ -333,6 +358,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 resultScope = ResultScope.CURRENT_DOC
                 showResultsPanel = true
             }
+        }
+    }
+
+    /** 在所有已打开的文档中查找，结果复用 FileSearchHit，点击即切标签并定位。 */
+    fun runFindAllOpen() {
+        if (query.isEmpty()) { searchError = "请输入查找内容"; return }
+        if (tabs.isEmpty()) { searchError = "没有打开的文档"; return }
+        searchError = ""
+        store.addSearchHistory(query)
+        searching = true
+        viewModelScope.launch {
+            val opts = currentOptions()
+            val hits = mutableListOf<FileSearchHit>()
+            for (tab in tabs) {
+                val found = tab.findAll(query, opts, settings.searchMaxResults - hits.size)
+                found.forEach { m ->
+                    hits.add(
+                        FileSearchHit(
+                            ref = tab.ref,
+                            filePath = tab.ref.displayName,
+                            lineNumber = m.lineIndex + 1,
+                            column = m.startColumn,
+                            preview = tab.getLine(m.lineIndex),
+                            matchedText = m.matchedText
+                        )
+                    )
+                }
+                if (hits.size >= settings.searchMaxResults) break
+            }
+            fifResults = hits
+            searching = false
+            resultScope = ResultScope.ALL_OPEN_DOCS
+            showResultsPanel = true
+            toast("在 ${tabs.size} 个文档中找到 ${hits.size} 处匹配")
         }
     }
 
@@ -393,6 +452,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             searchError = "请先选择搜索目录"; return
         }
         searchError = ""
+        store.addSearchHistory(query)
         searching = true
         fifResults = emptyList()
         viewModelScope.launch {

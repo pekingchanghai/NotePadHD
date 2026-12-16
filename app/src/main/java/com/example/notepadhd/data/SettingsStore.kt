@@ -66,6 +66,24 @@ class SettingsStore(context: Context) {
     var recent: List<RecentFile> = loadRecent()
         private set
 
+    // ---- 查找历史（最近使用过的查找文本，最多 20 条）----
+    var searchHistory: List<String> = loadSearchHistory()
+        private set
+
+    fun addSearchHistory(query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        val next = (listOf(q) + searchHistory.filter { it != q }).take(20)
+        searchHistory = next
+        prefs.edit { putString(KEY_SEARCH_HISTORY, next.joinToString("\u0001")) }
+    }
+
+    private fun loadSearchHistory(): List<String> =
+        (prefs.getString(KEY_SEARCH_HISTORY, "") ?: "")
+            .split('\u0001')
+            .filter { it.isNotEmpty() }
+            .take(20)
+
     private fun loadRecent(): List<RecentFile> =
         (prefs.getStringSet(KEY_RECENT, emptySet()) ?: emptySet()).mapNotNull { raw ->
             val parts = raw.split('\u0000', limit = 2)
@@ -94,6 +112,7 @@ class SettingsStore(context: Context) {
         private const val KEY_FONT_SIZE = "font_size"
         private const val KEY_SHOW_LEFT_PANEL = "show_left_panel"
         private const val KEY_RECENT = "recent"
+        private const val KEY_SEARCH_HISTORY = "search_history"
     }
 }
 

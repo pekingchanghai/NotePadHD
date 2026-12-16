@@ -1,7 +1,10 @@
 package com.example.notepadhd.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
@@ -33,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -41,6 +45,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -59,6 +64,7 @@ import com.example.notepadhd.text.DocumentModel
  * LARGE：LazyColumn 只组合可见行，行号与正文共享同一列表项，滚动成本与文件大小无关。
  *        点击某行进入单行编辑（行级补丁），不把全文拉进内存。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EditorView(
     tab: DocumentModel,
@@ -69,6 +75,8 @@ fun EditorView(
     listState: LazyListState,
     scrollToFlow: Flow<Int>,
     onFontSizeChange: (Float) -> Unit,
+    /** 正文短暂停留（长按）某行时回调，行号 0-based，供宿主弹出「选择/提取/复制」菜单。 */
+    onLongPressLine: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val dark = settings.themeDark
@@ -142,7 +150,9 @@ fun EditorView(
                         lineHeight = lineHeight,
                         revision = revision,
                         scroll = smallScroll,
-                        scrollToFlow = scrollToFlow
+                        scrollToFlow = scrollToFlow,
+                        viewportPx = viewportPx,
+                        onLongPressLine = onLongPressLine
                     )
                     DocumentModel.Mode.LARGE -> LargeEditor(
                         tab = tab,
@@ -156,7 +166,8 @@ fun EditorView(
                         gutterBg = gutterBg,
                         gutterText = gutterText,
                         listState = listState,
-                        revision = revision
+                        revision = revision,
+                        onLongPressLine = onLongPressLine
                     )
                 }
             }
@@ -203,6 +214,7 @@ private class NppVisualTransformation(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SmallEditor(
     tab: DocumentModel,
@@ -218,20 +230,23 @@ private fun SmallEditor(
     lineHeight: TextUnit,
     revision: Int,
     scroll: ScrollState,
-    scrollToFlow: Flow<Int>
+    scrollToFlow: Flow<Int>,
+    viewportPx: Int,
+    onLongPressLine: (Int) -> Unit
 ) {
     val text = tab.getFullText()
     val lineCount = tab.lineCount.coerceAtLeast(1)
 
     // 把行的列匹配换算为全文字符偏移，供 VisualTransformation 上色
+    // 使用 O(1) 的行起始偏移，避免逐条匹配累加扫描（上千条匹配时会卡死主线程）。
     val ranges = remember(text, matches, revision) {
         matches.map { m ->
-            val offset = (0 until m.lineIndex).sumOf { tab.getLine(it).length + 1 }
+            val offset = tab.lineStartOffset(m.lineIndex)
             (offset + m.startColumn) until (offset + m.endColumn)
         }
     }
     val currentRange = matches.getOrNull(currentMatch)?.let { m ->
-        val offset = (0 until m.lineIndex).sumOf { tab.getLine(it).length + 1 }
+        val offset = tab.lineStartOffset(m.lineIndex)
         (offset + m.startColumn) until (offset + m.endColumn)
     }
 
@@ -240,35 +255,46 @@ private fun SmallEditor(
     }
 
     val density = androidx.compose.ui.platform.LocalDensity.current
+    // 行高的真实像素（含 fontScale）；内容高度与跳转偏移必须用它，不能用 dp 近似，
+    // 否则 fontScale ≠ 1 时上千行的累积误差会让跳转位置明显偏移。
+    val lineHeightPx = with(density) { lineHeight.toPx() }
     LaunchedEffect(Unit) {
         scrollToFlow.collect { line ->
-            val offsetPx = with(density) {
-                ((settings.fontSize * 1.5f) * line.coerceAtLeast(0)).dp.toPx()
-            }
-            runCatching { scroll.animateScrollTo(offsetPx.toInt()) }
+            // 等一帧，确保布局完成（maxValue 已按真实内容计算，尤其切标签后首次跳转）。
+            androidx.compose.runtime.withFrameNanos { }
+            val target = (line.coerceAtLeast(0) * lineHeightPx).toInt()
+            runCatching { scroll.animateScrollTo(target) }
         }
     }
-    val height = (settings.fontSize * 1.5f * lineCount + 32).dp
+    val height = with(density) { (lineHeightPx * lineCount).toInt().toDp() } + 32.dp
 
     Row(modifier = Modifier.fillMaxSize().verticalScroll(scroll).horizontalScroll(rememberScrollState())) {
         if (settings.showLineNumbers) {
-            Column(
+            // 整列行号用一个 Text 渲染（避免逐行组合 3000+ 个节点造成首帧卡顿/ANR）。
+            val numbers = remember(lineCount) { (1..lineCount).joinToString("\n") }
+            Text(
+                text = numbers,
+                color = gutterText,
+                style = codeStyle.copy(
+                    fontSize = codeStyle.fontSize * 0.92f,
+                    lineHeight = lineHeight,
+                    textAlign = TextAlign.End
+                ),
                 modifier = Modifier
                     .width(52.dp)
                     .height(height)
                     .background(gutterBg)
-                    .padding(end = 8.dp, top = 16.dp),
-                horizontalAlignment = Alignment.End
-            ) {
-                for (i in 0 until lineCount) {
-                    Text(
-                        text = (i + 1).toString(),
-                        color = gutterText,
-                        style = codeStyle.copy(fontSize = codeStyle.fontSize * 0.92f),
-                        modifier = Modifier.height((settings.fontSize * 1.5f).dp)
-                    )
-                }
-            }
+                    .pointerInput(lineCount, settings.fontSize) {
+                        // 行号栏长按：按 y 坐标换算行号（含顶部 16dp 内边距），使用真实行高像素
+                        val linePx = lineHeightPx
+                        val topPad = 16.dp.toPx()
+                        detectTapGestures(onLongPress = { pos ->
+                            val line = ((pos.y - topPad) / linePx).toInt().coerceIn(0, lineCount - 1)
+                            onLongPressLine(line)
+                        })
+                    }
+                    .padding(end = 8.dp, top = 16.dp)
+            )
         }
         BasicTextField(
             value = text,
@@ -287,6 +313,7 @@ private fun SmallEditor(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LargeEditor(
     tab: DocumentModel,
@@ -300,7 +327,8 @@ private fun LargeEditor(
     gutterBg: Color,
     gutterText: Color,
     listState: LazyListState,
-    revision: Int
+    revision: Int,
+    onLongPressLine: (Int) -> Unit
 ) {
     val matchesByLine = remember(matches) { matches.groupBy { it.lineIndex } }
     val lineCount = tab.lineCount
@@ -328,6 +356,7 @@ private fun LargeEditor(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height((settings.fontSize * 1.6f).dp)
+                    .combinedClickable(onClick = {}, onLongClick = { onLongPressLine(index) })
             ) {
                 if (settings.showLineNumbers) {
                     Text(

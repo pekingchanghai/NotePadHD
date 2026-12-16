@@ -50,8 +50,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -85,6 +87,11 @@ fun AppRoot(
     var showGoto by remember { mutableStateOf(false) }
     var gotoInput by remember { mutableStateOf("1") }
     var menuTab by remember { mutableStateOf<Int?>(null) }
+    // 正文长按选中的行（0-based），用于弹出「选择/提取/复制」菜单
+    var longPressLine by remember { mutableStateOf<Int?>(null) }
+    // 「选择/提取」动作展示的文本（弹出只读对话框）
+    var extractText by remember { mutableStateOf<String?>(null) }
+    var currentClipboard = LocalClipboardManager.current
 
     LaunchedEffect(Unit) {
         vm.scrollTo.collect { line ->
@@ -104,7 +111,16 @@ fun AppRoot(
         }
     }
 
-    Row(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    // 首次打开时把浮窗放到右上方默认位置（像素），避免盖住工具栏
+    val initialOffsetPx = with(LocalDensity.current) { 120.dp.toPx() to 96.dp.toPx() }
+    LaunchedEffect(vm.showFindBar) {
+        if (vm.showFindBar && !vm.findBarInitialized) {
+            vm.setFindBarOffset(initialOffsetPx.first, initialOffsetPx.second)
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Row(modifier = Modifier.fillMaxSize()) {
         if (vm.leftPanel != MainViewModel.Panel.NONE) {
             FileBrowserPanel(
                 recent = vm.recent,
@@ -219,8 +235,6 @@ fun AppRoot(
                 }
             }
 
-            if (vm.showFindBar) FindBar(vm)
-
             // ---- 编辑区 + 可拖动横向分栏的结果面板 ----
             BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 val density = LocalDensity.current
@@ -233,6 +247,7 @@ fun AppRoot(
                         EditorArea(
                             vm = vm,
                             listState = listState,
+                            onLongPressLine = { longPressLine = it },
                             modifier = Modifier.fillMaxWidth().height(with(density) { editorPx.toDp() })
                         )
                         // 分隔条：向上拖 = 结果面板更高，向下拖 = 正文更高
@@ -263,10 +278,17 @@ fun AppRoot(
                         )
                     }
                 } else {
-                    EditorArea(vm = vm, listState = listState, modifier = Modifier.fillMaxSize())
+                    EditorArea(vm = vm, listState = listState,
+                        onLongPressLine = { longPressLine = it }, modifier = Modifier.fillMaxSize())
                 }
             }
         }
+    }
+
+    // ---- 悬浮查找窗（覆盖在最上层，可拖拽到任意位置）----
+    if (vm.showFindBar) {
+        FindBar(vm)
+    }
     }
 
     // ---- 未保存确认 ----
@@ -346,6 +368,79 @@ fun AppRoot(
             )
         }
     }
+
+    // ---- 正文长按菜单：选择 / 提取 / 复制 ----
+    longPressLine?.let { line ->
+        val lineText = vm.activeTab?.getLine(line).orEmpty()
+        AlertDialog(
+            onDismissRequest = { longPressLine = null },
+            title = { Text("第 ${line + 1} 行") },
+            text = {
+                Column {
+                    Text(
+                        lineText.ifEmpty { "（空行）" },
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(10.dp)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text("短暂停留此行：可复制整行，或提取/选择后进一步处理。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    currentClipboard.setText(AnnotatedString(lineText))
+                    vm.toast("已复制第 ${line + 1} 行")
+                    longPressLine = null
+                }) { Text("复制整行") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        extractText = lineText
+                        longPressLine = null
+                    }) { Text("提取") }
+                    TextButton(onClick = {
+                        vm.gotoLine(line + 1)
+                        longPressLine = null
+                        vm.toast("已定位并选中第 ${line + 1} 行")
+                    }) { Text("选择") }
+                }
+            }
+        )
+    }
+
+    // ---- 提取/选择：显示该行完整内容，可长按系统选择后复制 ----
+    extractText?.let { text ->
+        AlertDialog(
+            onDismissRequest = { extractText = null },
+            title = { Text("提取的行内容") },
+            text = {
+                Text(
+                    text.ifEmpty { "（空行）" },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(12.dp)
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    currentClipboard.setText(AnnotatedString(text))
+                    extractText = null
+                    vm.toast("已复制提取内容")
+                }) { Text("复制") }
+            },
+            dismissButton = { TextButton(onClick = { extractText = null }) { Text("关闭") } }
+        )
+    }
 }
 
 /** 编辑区（有标签渲染编辑器，无标签显示空状态），供分栏/非分栏两种布局复用。 */
@@ -353,6 +448,7 @@ fun AppRoot(
 private fun EditorArea(
     vm: MainViewModel,
     listState: LazyListState,
+    onLongPressLine: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier) {
@@ -368,6 +464,7 @@ private fun EditorArea(
                 listState = listState,
                 scrollToFlow = vm.scrollTo,
                 onFontSizeChange = { size -> vm.updateSettings { it.copy(fontSize = size) } },
+                onLongPressLine = onLongPressLine,
                 modifier = Modifier.fillMaxSize()
             )
         } else {

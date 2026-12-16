@@ -63,6 +63,9 @@ class DocumentModel(
 
     // ---- SMALL 模式状态 ----
     private var fullText: String = ""
+    /** 行起始偏移缓存：随 fullText 引用变化惰性重建，避免 getLine/匹配偏移 O(N²) 扫描。 */
+    private var smallStartsSource: String? = null
+    private var smallStarts = IntArray(0)
     private var undoStack = ArrayDeque<Edit>()
     private var redoStack = ArrayDeque<Edit>()
 
@@ -145,7 +148,12 @@ class DocumentModel(
     fun getLine(i: Int): String {
         if (i !in 0 until lineCount) return ""
         return when (mode) {
-            Mode.SMALL -> fullText.lineSequence().elementAtOrNull(i) ?: ""
+            Mode.SMALL -> {
+                val starts = ensureSmallStarts()
+                val start = starts.getOrElse(i) { return "" }
+                val end = if (i + 1 < starts.size) starts[i + 1] - 1 else fullText.length
+                fullText.substring(start, end.coerceAtLeast(start))
+            }
             Mode.LARGE -> {
                 lineEdits[i] ?: lineCache[i] ?: run {
                     val idx = index
@@ -156,6 +164,30 @@ class DocumentModel(
                 }
             }
         }
+    }
+
+    private fun ensureSmallStarts(): IntArray {
+        if (smallStartsSource !== fullText) {
+            val s = fullText
+            val count = if (s.isEmpty()) 1 else s.count { it == '\n' } + 1
+            val arr = IntArray(count)
+            var line = 1
+            for (pos in s.indices) {
+                if (s[pos] == '\n' && line < count) {
+                    arr[line] = pos + 1
+                    line++
+                }
+            }
+            smallStarts = arr
+            smallStartsSource = s
+        }
+        return smallStarts
+    }
+
+    /** SMALL 模式某行在全文中的起始字符偏移（O(1)）。供匹配高亮换算用。 */
+    fun lineStartOffset(i: Int): Int {
+        if (mode != Mode.SMALL) return 0
+        return ensureSmallStarts().getOrElse(i) { 0 }
     }
 
     /** 大文件模式：替换单行（可含制表符，不含换行）。 */
