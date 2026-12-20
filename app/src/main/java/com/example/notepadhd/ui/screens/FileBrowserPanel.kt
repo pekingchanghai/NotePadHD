@@ -3,6 +3,8 @@ package com.example.notepadhd.ui.screens
 import android.os.Environment
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.HorizontalDivider
@@ -27,12 +30,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.notepadhd.R
 import com.example.notepadhd.data.FileNode
 import com.example.notepadhd.data.RecentFile
+import com.example.notepadhd.data.StorageRoot
+import com.example.notepadhd.data.StorageVolumes
 import com.example.notepadhd.text.FileSourceProvider
 import java.io.File
 import java.text.SimpleDateFormat
@@ -51,12 +57,21 @@ fun FileBrowserPanel(
     onSelectSearchDir: (path: String?, uri: String?) -> Unit,
     hasFileAccess: Boolean = true,
     onRequestFileAccess: () -> Unit = {},
+    fontScale: Float = 1f,
+    onFontScaleChange: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val scheme = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
-    var currentDir by remember { mutableStateOf(Environment.getExternalStorageDirectory().absolutePath) }
+    // 枚举全部已挂载存储：内部存储 + SD 卡（若有）
+    val roots = remember { StorageVolumes.list(context) }
+    val primaryRoot = remember { roots.firstOrNull { it.isPrimary } ?: roots.firstOrNull() }
+    var currentDir by remember {
+        mutableStateOf(primaryRoot?.path ?: Environment.getExternalStorageDirectory().absolutePath)
+    }
     var revision by remember { mutableIntStateOf(0) }
     var showRecent by remember { mutableStateOf(false) }
+    val atRoot = roots.any { it.path == currentDir }
 
     val nodes = remember(currentDir, revision) {
         runCatching {
@@ -96,13 +111,15 @@ fun FileBrowserPanel(
                     .padding(horizontal = 8.dp)
                     .clickable {
                         showRecent = !showRecent
-                        if (!showRecent) currentDir = Environment.getExternalStorageDirectory().absolutePath
+                        if (!showRecent) currentDir = primaryRoot?.path ?: currentDir
                     }
             )
             IconButton(onClick = {
                 showRecent = false
-                currentDir = File(currentDir).parentFile?.absolutePath ?: currentDir
-                revision++
+                if (!atRoot) {
+                    currentDir = File(currentDir).parentFile?.absolutePath ?: currentDir
+                    revision++
+                }
             }) { Text("↑") }
             IconButton(onClick = { revision++ }) {
                 Icon(Icons.Default.Refresh, contentDescription = "刷新")
@@ -119,6 +136,27 @@ fun FileBrowserPanel(
                     .clickable(onClick = onRequestFileAccess)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             )
+        }
+        // 多存储根（内部存储 + SD 卡）切换条；只有一个存储时保持原有界面
+        if (roots.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                roots.forEach { root ->
+                    StorageRootChip(
+                        root = root,
+                        selected = currentDir == root.path || currentDir.startsWith(root.path + File.separator),
+                        onClick = {
+                            showRecent = false
+                            currentDir = root.path
+                            revision++
+                        }
+                    )
+                }
+            }
         }
         Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
             Text(
@@ -140,10 +178,10 @@ fun FileBrowserPanel(
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             if (showRecent) {
                 items(recent, key = { it.ref.id }) { item ->
-                    RecentRow(item, scheme) { onOpen(item.ref) }
+                    RecentRow(item, scheme, fontScale) { onOpen(item.ref) }
                 }
             } else {
-                if (currentDir != "/") {
+                if (!atRoot && currentDir != "/") {
                     item {
                         Text(
                             "📁 .. (上级目录)",
@@ -159,7 +197,7 @@ fun FileBrowserPanel(
                     }
                 }
                 items(nodes, key = { it.path }) { node ->
-                    FileRow(node, scheme, onOpen, onSelectSearchDir) {
+                    FileRow(node, scheme, fontScale, onOpen, onSelectSearchDir) {
                         if (node.isDirectory) {
                             currentDir = node.path
                             revision++
@@ -174,9 +212,28 @@ fun FileBrowserPanel(
 }
 
 @Composable
+private fun StorageRootChip(root: StorageRoot, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text = "${if (root.isRemovable) "🗂" else "💾"} ${root.label}",
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelMedium,
+        maxLines = 1,
+        modifier = Modifier
+            .padding(end = 8.dp)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                RoundedCornerShape(12.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    )
+}
+
+@Composable
 private fun FileRow(
     node: FileNode,
     scheme: SimpleDateFormat,
+    fontScale: Float,
     onOpen: (com.example.notepadhd.data.DocumentRef) -> Unit,
     onSelectSearchDir: (String?, String?) -> Unit,
     onClick: () -> Unit
@@ -197,11 +254,14 @@ private fun FileRow(
                 tint = androidx.compose.ui.graphics.Color.Unspecified
             )
             Column(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                Text(node.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                Text(node.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = MaterialTheme.typography.bodySmall.fontSize * fontScale))
                 Text(
                     "${scheme.format(java.util.Date(node.lastModified))}  ${if (node.isDirectory) "" else formatSize(node.size)}",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = MaterialTheme.typography.labelSmall.fontSize * fontScale)
                 )
             }
             if (!node.isDirectory) {
@@ -224,7 +284,7 @@ private fun FileRow(
 }
 
 @Composable
-private fun RecentRow(item: RecentFile, scheme: SimpleDateFormat, onClick: () -> Unit) {
+private fun RecentRow(item: RecentFile, scheme: SimpleDateFormat, fontScale: Float, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -234,8 +294,10 @@ private fun RecentRow(item: RecentFile, scheme: SimpleDateFormat, onClick: () ->
     ) {
         Icon(painterResource(R.drawable.ic_history), null, modifier = Modifier.size(18.dp), tint = androidx.compose.ui.graphics.Color.Unspecified)
         Column(Modifier.padding(start = 8.dp)) {
-            Text(item.ref.displayName, style = MaterialTheme.typography.bodySmall)
-            Text(scheme.format(java.util.Date(item.openedAt)), style = MaterialTheme.typography.labelSmall,
+            Text(item.ref.displayName, style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = MaterialTheme.typography.bodySmall.fontSize * fontScale))
+            Text(scheme.format(java.util.Date(item.openedAt)), style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = MaterialTheme.typography.labelSmall.fontSize * fontScale),
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

@@ -79,6 +79,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         resultsPanelWeight = weight.coerceIn(0.15f, 0.72f)
     }
 
+    /** 左侧文件夹栏宽度（dp），竖向分隔条可拖动调整。 */
+    var leftPanelWidth by mutableStateOf(300f)
+        private set
+
+    fun updateLeftPanelWidth(widthDp: Float) {
+        leftPanelWidth = widthDp.coerceIn(180f, 520f)
+    }
+
+    // ---- 各窗口独立字号缩放（双指捏合手势，只影响本窗口）----
+    var editorFontScale by mutableStateOf(1f)
+        private set
+    var resultsFontScale by mutableStateOf(1f)
+        private set
+    var fileTreeFontScale by mutableStateOf(1f)
+        private set
+
+    fun updateEditorFontScale(v: Float) { editorFontScale = v.coerceIn(0.6f, 2.5f) }
+    fun updateResultsFontScale(v: Float) { resultsFontScale = v.coerceIn(0.6f, 2.5f) }
+    fun updateFileTreeFontScale(v: Float) { fileTreeFontScale = v.coerceIn(0.7f, 2.2f) }
+
     fun closeResultsPanel() {
         showResultsPanel = false
         resultScope = ResultScope.NONE
@@ -124,6 +144,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- 对话框与提示 ----
     var pendingCloseIndex by mutableStateOf<Int?>(null)
     var saveAsRequest by mutableStateOf<DocumentModel?>(null)
+    /** Ctrl+O / 工具栏「打开」通过 SAF 文件选择器打开文档。 */
+    var openFileRequest by mutableStateOf(false)
     var message by mutableStateOf<String?>(null)
         private set
     var gotoLineRequest by mutableStateOf(false)
@@ -526,17 +548,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun handleShortcut(ctrl: Boolean, shift: Boolean, key: String): Boolean {
         if (!ctrl) return false
         return when (key.lowercase()) {
-            "f" -> { openFind(FindMode.FIND); true }
+            "f" -> { openFind(if (shift) FindMode.FIND_IN_FILES else FindMode.FIND); true }
             "h" -> { openFind(FindMode.REPLACE); true }
             "s" -> {
                 if (shift) saveAsRequest = activeTab else saveActive()
                 true
             }
-            "o" -> { showLeftPanel(); true }
+            "o" -> { requestOpenFile(); true }
             "b" -> { toggleLeftPanel(); true }
             "n" -> { newDocument(); true }
             "w" -> { activeIndex.takeIf { it >= 0 }?.let { requestClose(it) }; true }
+            "g" -> { requestGotoLineDialog(); true }
+            "z" -> { if (shift) redo() else undo(); true }
+            "y" -> { redo(); true }
             else -> false
         }
     }
+
+    fun requestOpenFile() { openFileRequest = true }
+
+    fun undo() { activeTab?.undo() }
+
+    fun redo() { activeTab?.redo() }
 }

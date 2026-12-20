@@ -12,7 +12,9 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
@@ -28,8 +30,8 @@ import com.example.notepadhd.ui.theme.NotePadTheme
 /**
  * 入口 Activity。
  * - 三个 SAF 入口：打开文件、打开文件夹（Find in Files）、另存为；
- * - 外接键盘快捷键：Ctrl+N/O/S/Shift+S/F/H/W，在 onPreviewKeyEvent 阶段拦截，
- *   优先于 TextField 的默认按键处理。
+ * - 外接键盘快捷键：Ctrl+N/O/S/Shift+S/F/Shift+F/H/W/B/G/Z/Y，在 onPreviewKeyEvent
+ *   阶段按 Key 常量精确匹配（不用 toString），优先于 TextField 的默认按键处理。
  */
 class MainActivity : ComponentActivity() {
 
@@ -81,8 +83,8 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier
                         .fillMaxSize()
                         .onPreviewKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyDown && event.isCtrlPressed) {
-                                val key = event.key.toString()
+                            if (event.type == KeyEventType.KeyDown && event.isCtrlPressed && !event.isAltPressed) {
+                                val key = event.key.shortcutName() ?: return@onPreviewKeyEvent false
                                 vm.handleShortcut(true, event.isShiftPressed, key)
                             } else false
                         }
@@ -121,6 +123,21 @@ class MainActivity : ComponentActivity() {
             val idx = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
             if (idx >= 0 && it.moveToFirst()) it.getString(idx) else null
         }
+    }
+
+    /** Compose 的 Key.toString() 在不同版本格式不同，必须按常量精确映射。 */
+    private fun Key.shortcutName(): String? = when (this) {
+        Key.F -> "f"
+        Key.H -> "h"
+        Key.O -> "o"
+        Key.S -> "s"
+        Key.N -> "n"
+        Key.W -> "w"
+        Key.B -> "b"
+        Key.G -> "g"
+        Key.Z -> "z"
+        Key.Y -> "y"
+        else -> null
     }
 
     companion object {

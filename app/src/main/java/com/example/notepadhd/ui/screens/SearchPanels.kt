@@ -6,10 +6,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -32,7 +35,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,48 +45,51 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.notepadhd.ui.MainViewModel
 import com.example.notepadhd.ui.components.ScrollbarIndicator
+import com.example.notepadhd.ui.components.pinchZoom
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * 悬浮查找窗（Notepad++ 风格）：半透明卡片，可按顶部横条拖拽到屏幕任意位置。
- * - 模式：查找 / 替换 / 在文件中查找；
- * - 范围：当前文档 / 所有打开的文档（查找与替换共用）；
- * - 查找文本带历史下拉，最近 20 条可点选回填；
- * - 搜索选项语义与 NPP 一致（大小写 / 全字 / 正则）。
- *
+ * 悬浮查找窗（Notepad++「查找」对话框风格）：
+ * - 标题栏可拖动（不再是单独的手柄），右上角关闭；
+ * - 三个标签：查找 / 替换 / 在文件中查找，选中标签高亮并带下划线；
+ * - 主体左列：查找内容（带历史下拉）、搜索模式、选项；右侧「查找全部」按钮组；
+ * - 底部动作栏：查找全部 / 上一个 / 下一个 / 匹配计数 / 关闭。
  * 位置由 [MainViewModel.findBarOffsetX]/[findBarOffsetY] 保存（屏幕像素），跨开关保持。
  */
 @Composable
 fun FindBar(vm: MainViewModel, modifier: Modifier = Modifier) {
     var historyExpanded by remember { mutableStateOf(false) }
+    val queryFocus = remember { FocusRequester() }
+    val dialogShape = RoundedCornerShape(8.dp)
+
+    // Ctrl+F 打开后直接聚焦输入框，外接键盘可以马上输入
+    LaunchedEffect(vm.showFindBar) {
+        if (vm.showFindBar) runCatching { queryFocus.requestFocus() }
+    }
 
     Column(
         modifier = modifier
             .offset { IntOffset(vm.findBarOffsetX.roundToInt(), vm.findBarOffsetY.roundToInt()) }
-            .widthIn(min = 360.dp, max = 960.dp)
-            .background(
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                RoundedCornerShape(12.dp)
-            )
-            .border(
-                1.dp,
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                RoundedCornerShape(12.dp)
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .widthIn(min = 560.dp, max = 980.dp)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), dialogShape)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), dialogShape)
     ) {
-        // 顶部拖拽手柄：按住此行可把窗口拖到任意位置
+        // ---- 标题栏（拖拽区 + 关闭）----
         Row(
-            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant)
                 .pointerInput(Unit) {
                     detectDragGestures { change, dragAmount ->
                         change.consume()
@@ -91,277 +99,420 @@ fun FindBar(vm: MainViewModel, modifier: Modifier = Modifier) {
                         )
                     }
                 }
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "⠿",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.padding(end = 6.dp)
-            )
-            ModeTab("查找", vm.findMode == MainViewModel.FindMode.FIND) {
-                vm.findMode = MainViewModel.FindMode.FIND
-            }
-            ModeTab("替换", vm.findMode == MainViewModel.FindMode.REPLACE) {
-                vm.findMode = MainViewModel.FindMode.REPLACE
-            }
-            ModeTab("在文件中查找", vm.findMode == MainViewModel.FindMode.FIND_IN_FILES) {
-                vm.findMode = MainViewModel.FindMode.FIND_IN_FILES
-            }
-            Row(modifier = Modifier.weight(1f)) {}
+            Text("⠿", style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("查找", style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 8.dp))
+            Text("— Notepad++ 风格", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp))
+            Spacer(Modifier.weight(1f))
             IconButton(onClick = { vm.showFindBar = false }) {
                 Icon(Icons.Default.Close, contentDescription = "关闭查找窗")
             }
         }
 
-        // 范围选择（查找 / 替换模式）
-        if (vm.findMode != MainViewModel.FindMode.FIND_IN_FILES) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("范围：", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                ScopeTab("当前文档", vm.findScope == MainViewModel.FindScope.CURRENT_DOC) {
-                    vm.findScope = MainViewModel.FindScope.CURRENT_DOC
-                }
-                ScopeTab("所有打开的文档", vm.findScope == MainViewModel.FindScope.ALL_OPEN_DOCS) {
-                    vm.findScope = MainViewModel.FindScope.ALL_OPEN_DOCS
-                }
+        // ---- NPP 风格标签 ----
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            NppTab("查找", 80.dp, vm.findMode == MainViewModel.FindMode.FIND) {
+                vm.findMode = MainViewModel.FindMode.FIND
+            }
+            NppTab("替换", 80.dp, vm.findMode == MainViewModel.FindMode.REPLACE) {
+                vm.findMode = MainViewModel.FindMode.REPLACE
+            }
+            NppTab("在文件中查找", 160.dp, vm.findMode == MainViewModel.FindMode.FIND_IN_FILES) {
+                vm.findMode = MainViewModel.FindMode.FIND_IN_FILES
             }
         }
+        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
-        if (vm.findMode == MainViewModel.FindMode.FIND_IN_FILES) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "目录：${vm.searchDirLabel}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable {
+        // ---- 主体：左侧输入/选项，右侧「查找全部」按钮组 ----
+        Row(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+            Column(modifier = Modifier.weight(1.5f)) {
+                Text("查找内容", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = vm.query,
+                        onValueChange = { vm.query = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth().focusRequester(queryFocus),
+                        trailingIcon = {
+                            IconButton(onClick = { historyExpanded = true }) {
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = "查找历史")
+                            }
+                        }
+                    )
+                    DropdownMenu(
+                        expanded = historyExpanded,
+                        onDismissRequest = { historyExpanded = false },
+                        modifier = Modifier.widthIn(min = 220.dp, max = 460.dp)
+                    ) {
+                        if (vm.searchHistory.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("暂无历史记录") },
+                                onClick = { historyExpanded = false }
+                            )
+                        } else {
+                            vm.searchHistory.forEach { h ->
+                                DropdownMenuItem(
+                                    text = { Text(h, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    onClick = { vm.query = h; historyExpanded = false }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("搜索模式", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 8.dp))
+                    NppRadio("普通", !vm.regexMode) { vm.regexMode = false }
+                    NppRadio("正则表达式", vm.regexMode) { vm.regexMode = true }
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OptionCheck("区分大小写", vm.matchCase) { vm.matchCase = it }
+                    OptionCheck("全字匹配", vm.wholeWord) { vm.wholeWord = it }
+                }
+
+                // 替换模式：替换输入框与按钮
+                if (vm.findMode == MainViewModel.FindMode.REPLACE) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("替换为", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedTextField(
+                        value = vm.replacement,
+                        onValueChange = { vm.replacement = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(modifier = Modifier.padding(top = 6.dp)) {
+                        NppSmallButton("替换") { vm.replaceOne() }
+                        NppSmallButton("全部替换", Modifier.padding(start = 8.dp)) { vm.replaceAll() }
+                    }
+                }
+
+                // 在文件中查找：目录选择提示
+                if (vm.findMode == MainViewModel.FindMode.FIND_IN_FILES) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "目录：${vm.searchDirLabel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable {
                             vm.toast("请在左侧文件面板点击文件夹的「搜索」按钮选择目录")
                         }
-                )
-            }
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(modifier = Modifier.weight(2f)) {
-                OutlinedTextField(
-                    value = vm.query,
-                    onValueChange = { vm.query = it },
-                    label = { Text(if (vm.findMode == MainViewModel.FindMode.FIND_IN_FILES) "查找内容（正则可用）" else "查找") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = {
-                        IconButton(onClick = { historyExpanded = true }) {
-                            Icon(Icons.Default.ArrowDropDown, contentDescription = "查找历史")
-                        }
-                    }
-                )
-                DropdownMenu(
-                    expanded = historyExpanded,
-                    onDismissRequest = { historyExpanded = false },
-                    modifier = Modifier.widthIn(min = 200.dp, max = 420.dp)
-                ) {
-                    if (vm.searchHistory.isEmpty()) {
-                        DropdownMenuItem(text = { Text("暂无历史记录") }, onClick = { historyExpanded = false })
-                    } else {
-                        vm.searchHistory.forEach { h ->
-                            DropdownMenuItem(
-                                text = { Text(h, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                onClick = { vm.query = h; historyExpanded = false }
-                            )
-                        }
-                    }
-                }
-            }
-            OptionCheck("区分大小写", vm.matchCase) { vm.matchCase = it }
-            OptionCheck("全字匹配", vm.wholeWord) { vm.wholeWord = it }
-            OptionCheck("正则表达式", vm.regexMode) { vm.regexMode = it }
-        }
-
-        if (vm.findMode == MainViewModel.FindMode.REPLACE) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = vm.replacement,
-                    onValueChange = { vm.replacement = it },
-                    label = { Text("替换为（正则模式支持 $1 引用）") },
-                    singleLine = true,
-                    modifier = Modifier.weight(2f)
-                )
-                Button(onClick = { vm.replaceOne() }, modifier = Modifier.padding(start = 8.dp)) { Text("替换") }
-                Button(onClick = { vm.replaceAll() }, modifier = Modifier.padding(start = 8.dp)) { Text("全部替换") }
-            }
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            when (vm.findMode) {
-                MainViewModel.FindMode.FIND_IN_FILES -> {
-                    Button(onClick = { vm.runFindInFiles() }) { Text("查找全部") }
-                    Button(onClick = { vm.clearSearchResults() }, modifier = Modifier.padding(start = 8.dp)) {
-                        Text("清空结果")
-                    }
-                }
-                else -> {
-                    Button(onClick = { vm.runFind(openResults = true) }) { Text("查找全部") }
-                    Button(onClick = { vm.moveMatch(-1) }, modifier = Modifier.padding(start = 8.dp)) { Text("上一个") }
-                    Button(onClick = { vm.moveMatch(1) }, modifier = Modifier.padding(start = 8.dp)) { Text("下一个") }
-                    Text(
-                        if (vm.findScope == MainViewModel.FindScope.ALL_OPEN_DOCS)
-                            "${vm.fifResults.size} 处"
-                        else if (vm.matches.isEmpty()) "无匹配" else "${vm.currentMatch + 1}/${vm.matches.size}",
-                        modifier = Modifier.padding(start = 12.dp),
-                        style = MaterialTheme.typography.bodySmall
                     )
                 }
             }
-            if (vm.searchError.isNotEmpty()) {
-                Text(vm.searchError, color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 12.dp))
+
+            Spacer(Modifier.width(12.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                    .padding(8.dp)
+            ) {
+                Text("查找全部", style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(6.dp))
+                NppAction("在当前文档中查找全部") {
+                    vm.findScope = MainViewModel.FindScope.CURRENT_DOC
+                    vm.runFind(openResults = true)
+                }
+                NppAction("在所有打开的文档中查找全部") {
+                    vm.findScope = MainViewModel.FindScope.ALL_OPEN_DOCS
+                    vm.runFind(openResults = true)
+                }
+                NppAction("在文件中查找") {
+                    vm.findMode = MainViewModel.FindMode.FIND_IN_FILES
+                    vm.runFindInFiles()
+                }
+                Spacer(Modifier.height(4.dp))
+                NppAction("清空查找结果") { vm.clearSearchResults() }
             }
-            if (vm.searching) {
-                Text(vm.searchProgress, style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(start = 12.dp))
-            }
+        }
+
+        if (vm.searchError.isNotEmpty()) {
+            Text(vm.searchError, color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(horizontal = 12.dp))
+        }
+        if (vm.searching) {
+            Text(vm.searchProgress, style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.padding(horizontal = 12.dp))
+        }
+
+        // ---- 底部动作栏 ----
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            NppSmallButton("查找全部(F)") { vm.runFind(openResults = true) }
+            NppSmallButton("上一个", Modifier.padding(start = 8.dp)) { vm.moveMatch(-1) }
+            NppSmallButton("下一个", Modifier.padding(start = 8.dp)) { vm.moveMatch(1) }
+            Text(
+                if (vm.findScope == MainViewModel.FindScope.ALL_OPEN_DOCS)
+                    "${vm.fifResults.size} 处"
+                else if (vm.matches.isEmpty()) "无匹配" else "${vm.currentMatch + 1}/${vm.matches.size}",
+                modifier = Modifier.padding(start = 12.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { vm.showFindBar = false }) { Text("关闭") }
         }
     }
 }
 
 @Composable
-private fun ModeTab(label: String, active: Boolean, onClick: () -> Unit) {
-    Text(
-        label,
-        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        style = if (active) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
+private fun NppTab(label: String, width: androidx.compose.ui.unit.Dp, active: Boolean, onClick: () -> Unit) {
+    // Row 中非 weight 子项拿到的是无界宽度，underline 的 fillMaxWidth 会把整行吃掉；
+    // 因此给每个标签固定宽度，再在 Column 内画下划线。
+    Column(
         modifier = Modifier
+            .width(width)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-    )
+            .background(
+                if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
+                RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)
+            )
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            label,
+            style = if (active) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent)
+        )
+    }
 }
 
 @Composable
-private fun ScopeTab(label: String, active: Boolean, onClick: () -> Unit) {
-    Text(
-        label,
-        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        style = if (active) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
-        modifier = Modifier
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 3.dp)
-    )
+private fun NppRadio(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.clickable(onClick = onClick).padding(end = 12.dp)
+    ) {
+        Box(
+            Modifier
+                .width(14.dp)
+                .height(14.dp)
+                .border(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    RoundedCornerShape(50))
+                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    RoundedCornerShape(50))
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+    }
 }
 
 @Composable
 private fun OptionCheck(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(start = 4.dp)
+        modifier = Modifier.clickable { onChange(!checked) }.padding(end = 10.dp)
     ) {
-        Checkbox(checked = checked, onCheckedChange = onChange, modifier = Modifier.width(28.dp))
+        Checkbox(checked = checked, onCheckedChange = onChange, modifier = Modifier.width(26.dp))
         Text(label, style = MaterialTheme.typography.labelSmall)
     }
 }
 
+@Composable
+private fun NppAction(label: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().height(32.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun NppSmallButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.height(34.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** 结果列表的一行：文件分组头（file != null）或命中行（file == null）。 */
+private class DisplayRow(
+    val file: String?,
+    val count: Int = 0,
+    val preview: String = "",
+    val selected: Boolean = false,
+    val striped: Boolean = false,
+    val onClick: () -> Unit = {}
+)
+
 /**
- * 横向切分出的底部结果面板：高度随分隔条拖动变化。
+ * 横向切分出的底部结果面板（Notepad++「查找结果」风格）。
  *
- * - 当前文档「查找全部」：列出行号 / 列 / 行预览，点击滚到正文对应行；
- * - 在文件中查找：列出路径 / 行号 / 预览，点击打开文件并定位；
- * - 右侧自带细长位置指示条，结果成千上万条时也能快速大致定位。
+ * - 顶部标签 + 摘要：“找到 N 处 · M 个文件”，当前匹配位置；
+ * - 结果**按文件分组**：同一文件只显示一个文件名分组头，下面只列命中行的行内容；
+ * - 行内容不显示行/列值（按之前约定，点击即在正文定位并显示行号）；
+ * - 双指捏合仅调整本结果窗口文字大小，不影响编辑区 / 文件树；
+ * - 右侧细长位置指示条，成千上万条结果时也能快速定位。
  */
 @Composable
-fun SearchResultsPanel(vm: MainViewModel, modifier: Modifier = Modifier) {
+fun SearchResultsPanel(
+    vm: MainViewModel,
+    fontScale: Float,
+    onFontScaleChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val resultScope = vm.resultScope
-    val itemCount = when (resultScope) {
+    val hitCount = when (resultScope) {
         MainViewModel.ResultScope.CURRENT_DOC -> vm.matches.size
         MainViewModel.ResultScope.FIND_IN_FILES, MainViewModel.ResultScope.ALL_OPEN_DOCS -> vm.fifResults.size
         MainViewModel.ResultScope.NONE -> 0
     }
-    val title = when (resultScope) {
-        MainViewModel.ResultScope.CURRENT_DOC -> "当前文档查找结果（$itemCount）"
-        MainViewModel.ResultScope.FIND_IN_FILES -> "在文件中查找结果（$itemCount）"
-        MainViewModel.ResultScope.ALL_OPEN_DOCS -> "所有打开文档查找结果（$itemCount）"
-        MainViewModel.ResultScope.NONE -> "查找结果"
+    val fileCount = when (resultScope) {
+        MainViewModel.ResultScope.CURRENT_DOC -> if (hitCount > 0) 1 else 0
+        MainViewModel.ResultScope.FIND_IN_FILES, MainViewModel.ResultScope.ALL_OPEN_DOCS ->
+            vm.fifResults.map { it.filePath }.toSet().size
+        MainViewModel.ResultScope.NONE -> 0
     }
+    val mono = FontFamily.Monospace
+
+    // 依据结果范围构造「文件头 + 命中行」的扁平显示序列：同一文件只出一个文件名。
+    val rows = remember(resultScope, vm.matches, vm.fifResults, vm.currentMatch, vm.activeTab?.ref?.displayName) {
+        buildList<DisplayRow> {
+            when (resultScope) {
+                MainViewModel.ResultScope.CURRENT_DOC -> {
+                    add(DisplayRow(file = vm.activeTab?.ref?.displayName ?: "当前文档", count = vm.matches.size))
+                    vm.matches.forEachIndexed { index, m ->
+                        add(DisplayRow(
+                            file = null,
+                            preview = vm.activeTab?.getLine(m.lineIndex).orEmpty(),
+                            selected = index == vm.currentMatch,
+                            striped = index % 2 == 1,
+                            onClick = { vm.jumpToMatch(m, index) }
+                        ))
+                    }
+                }
+                MainViewModel.ResultScope.FIND_IN_FILES, MainViewModel.ResultScope.ALL_OPEN_DOCS -> {
+                    var lastFile: String? = null
+                    vm.fifResults.forEachIndexed { index, hit ->
+                        if (hit.filePath != lastFile) {
+                            add(DisplayRow(
+                                file = hit.filePath,
+                                count = vm.fifResults.count { it.filePath == hit.filePath }
+                            ))
+                            lastFile = hit.filePath
+                        }
+                        add(DisplayRow(
+                            file = null,
+                            preview = hit.preview,
+                            striped = index % 2 == 1,
+                            onClick = { vm.jumpToHit(hit) }
+                        ))
+                    }
+                }
+                MainViewModel.ResultScope.NONE -> {}
+            }
+        }
+    }
+    val itemCount = rows.size
 
     Column(modifier = modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+        // ---- 结果标签 + 摘要 ----
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Row(modifier = Modifier.weight(1f)) {}
-            Text("清空", color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clickable { vm.clearSearchResults() })
+            Box(
+                Modifier.background(
+                    MaterialTheme.colorScheme.primaryContainer,
+                    RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)
+                ).padding(horizontal = 12.dp, vertical = 5.dp)
+            ) {
+                Text("查找结果", style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.width(12.dp))
+            Text("找到 $hitCount 处 · $fileCount 个文件",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (resultScope == MainViewModel.ResultScope.CURRENT_DOC && vm.matches.isNotEmpty()) {
+                Text("  当前 ${vm.currentMatch + 1}/$hitCount",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { vm.clearSearchResults() }) { Text("清空") }
             IconButton(onClick = { vm.closeResultsPanel() }) {
                 Icon(Icons.Default.Close, contentDescription = "关闭结果面板")
             }
         }
-        HorizontalDivider()
+        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+
+        // ---- 结果列表 + 位置指示条（双指捏合只缩放本窗口文字）----
         Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .pinchZoom { zoom -> onFontScaleChange(fontScale * zoom) }
+            ) {
                 if (itemCount == 0) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("没有匹配结果", style = MaterialTheme.typography.bodySmall,
+                        Text("暂无匹配结果", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
-                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                        when (resultScope) {
-                            MainViewModel.ResultScope.CURRENT_DOC ->
-                                itemsIndexed(vm.matches) { index, m ->
-                                    val preview = vm.activeTab?.getLine(m.lineIndex).orEmpty()
-                                    val isCurrent = index == vm.currentMatch
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(
-                                                if (isCurrent) MaterialTheme.colorScheme.primaryContainer
-                                                else androidx.compose.ui.graphics.Color.Transparent
-                                            )
-                                            .clickable { vm.jumpToMatch(m, index) }
-                                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                                    ) {
-                                        Text(
-                                            preview,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = if (isCurrent) MaterialTheme.colorScheme.primary
-                                                    else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            MainViewModel.ResultScope.FIND_IN_FILES,
-                            MainViewModel.ResultScope.ALL_OPEN_DOCS ->
-                                itemsIndexed(vm.fifResults) { _, hit ->
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { vm.jumpToHit(hit) }
-                                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                                    ) {
-                                        Text(
-                                            hit.filePath,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                        Text(
-                                            hit.preview,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            MainViewModel.ResultScope.NONE -> {}
+                    LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
+                        itemsIndexed(rows) { index, row ->
+                            if (row.file != null) {
+                                FileGroupHeader(file = row.file, count = row.count, fontScale = fontScale, mono = mono)
+                            } else {
+                                ResultRow(
+                                    preview = row.preview,
+                                    selected = row.selected,
+                                    striped = row.striped,
+                                    fontScale = fontScale,
+                                    mono = mono,
+                                    onClick = row.onClick
+                                )
+                            }
                         }
                     }
                 }
             }
-            // 结果面板同样带位置指示条
             val visible = listState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
             val denom = (itemCount - visible).coerceAtLeast(1)
             ScrollbarIndicator(
@@ -378,5 +529,64 @@ fun SearchResultsPanel(vm: MainViewModel, modifier: Modifier = Modifier) {
                 thumbColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
             )
         }
+    }
+}
+
+/** 文件分组头：同一文件只显示一次文件名。 */
+@Composable
+private fun FileGroupHeader(file: String, count: Int, fontScale: Float, mono: FontFamily) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("📄", style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            file,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = mono,
+                fontSize = MaterialTheme.typography.labelMedium.fontSize * fontScale
+            ),
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text("($count 处)", style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ResultRow(
+    preview: String,
+    selected: Boolean,
+    striped: Boolean,
+    fontScale: Float,
+    mono: FontFamily,
+    onClick: () -> Unit
+) {
+    val bg = when {
+        selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+        striped -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+        else -> Color.Transparent
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(preview.ifEmpty { "（空行）" },
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontFamily = mono,
+                fontSize = MaterialTheme.typography.bodySmall.fontSize * fontScale
+            ),
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f))
     }
 }

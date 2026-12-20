@@ -5,8 +5,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -74,7 +72,9 @@ fun EditorView(
     currentMatch: Int,
     listState: LazyListState,
     scrollToFlow: Flow<Int>,
-    onFontSizeChange: (Float) -> Unit,
+    /** 双指捏合：仅调整本「编辑窗口」的字号缩放系数（0.6~2.5），不影响其它窗口。 */
+    fontScale: Float,
+    onFontScaleChange: (Float) -> Unit,
     /** 正文短暂停留（长按）某行时回调，行号 0-based，供宿主弹出「选择/提取/复制」菜单。 */
     onLongPressLine: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -87,8 +87,9 @@ fun EditorView(
     val matchBg = Color(if (dark) SyntaxHighlighter.DarkColors.Match else SyntaxHighlighter.LightColors.Match).copy(alpha = 0.75f)
     val curMatchBg = Color(if (dark) SyntaxHighlighter.DarkColors.CurrentMatch else SyntaxHighlighter.LightColors.CurrentMatch)
 
-    val fontSize = settings.fontSize.sp
-    val lineHeight = (settings.fontSize * 1.5f).sp
+    val effectiveFontSize = settings.fontSize * fontScale
+    val fontSize = effectiveFontSize.sp
+    val lineHeight = (effectiveFontSize * 1.5f).sp
     val codeStyle = TextStyle(
         color = textColor,
         fontSize = fontSize,
@@ -96,12 +97,6 @@ fun EditorView(
         fontFamily = FontFamily.Monospace,
         lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
     )
-
-    // 双指缩放字体
-    val transformState = rememberTransformableState { zoomChange, _, _ ->
-        val next = (settings.fontSize * zoomChange).coerceIn(9f, 30f)
-        if (kotlin.math.abs(next - settings.fontSize) > 0.15f) onFontSizeChange(next)
-    }
 
     // 订阅文档版本号，任何编辑都会重组本组件
     val revision = tab.revision
@@ -115,10 +110,10 @@ fun EditorView(
         modifier = modifier
             .fillMaxSize()
             .background(bg)
-            .transformable(transformState)
+            .pinchZoom { zoom -> onFontScaleChange(fontScale * zoom) }
     ) {
         val viewportPx = constraints.maxHeight.coerceAtLeast(1)
-        val linePx = with(density) { (settings.fontSize * 1.6f).dp.toPx() }
+        val linePx = with(density) { (effectiveFontSize * 1.6f).dp.toPx() }
         val visibleLines = (viewportPx / linePx).coerceAtLeast(1f)
         val totalLines = tab.lineCount.coerceAtLeast(1)
 
@@ -141,6 +136,7 @@ fun EditorView(
                         codeStyle = codeStyle,
                         syntax = syntax,
                         settings = settings,
+                        effectiveFontSize = effectiveFontSize,
                         matches = matches,
                         currentMatch = currentMatch,
                         matchBg = matchBg,
@@ -159,6 +155,7 @@ fun EditorView(
                         codeStyle = codeStyle,
                         syntax = syntax,
                         settings = settings,
+                        effectiveFontSize = effectiveFontSize,
                         matches = matches,
                         currentMatch = currentMatch,
                         matchBg = matchBg,
@@ -221,6 +218,7 @@ private fun SmallEditor(
     codeStyle: TextStyle,
     syntax: SyntaxType,
     settings: AppSettings,
+    effectiveFontSize: Float,
     matches: List<MatchOccurrence>,
     currentMatch: Int,
     matchBg: Color,
@@ -284,7 +282,7 @@ private fun SmallEditor(
                     .width(52.dp)
                     .height(height)
                     .background(gutterBg)
-                    .pointerInput(lineCount, settings.fontSize) {
+                    .pointerInput(lineCount, effectiveFontSize) {
                         // 行号栏长按：按 y 坐标换算行号（含顶部 16dp 内边距），使用真实行高像素
                         val linePx = lineHeightPx
                         val topPad = 16.dp.toPx()
@@ -320,6 +318,7 @@ private fun LargeEditor(
     codeStyle: TextStyle,
     syntax: SyntaxType,
     settings: AppSettings,
+    effectiveFontSize: Float,
     matches: List<MatchOccurrence>,
     currentMatch: Int,
     matchBg: Color,
@@ -355,7 +354,7 @@ private fun LargeEditor(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height((settings.fontSize * 1.6f).dp)
+                    .height((effectiveFontSize * 1.6f).dp)
                     .combinedClickable(onClick = {}, onLongClick = { onLongPressLine(index) })
             ) {
                 if (settings.showLineNumbers) {
@@ -369,7 +368,7 @@ private fun LargeEditor(
                             .width(56.dp)
                             .background(gutterBg)
                             .padding(end = 8.dp)
-                            .height((settings.fontSize * 1.6f).dp)
+                            .height((effectiveFontSize * 1.6f).dp)
                     )
                 }
                 Text(

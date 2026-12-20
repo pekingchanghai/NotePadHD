@@ -3,6 +3,8 @@ package com.example.notepadhd.ui
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,10 +16,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -61,6 +66,7 @@ import com.example.notepadhd.R
 import com.example.notepadhd.data.DocumentRef
 import com.example.notepadhd.data.SyntaxType
 import com.example.notepadhd.ui.components.EditorView
+import com.example.notepadhd.ui.components.pinchZoom
 import com.example.notepadhd.ui.screens.FileBrowserPanel
 import com.example.notepadhd.ui.screens.FindBar
 import com.example.notepadhd.ui.screens.SearchResultsPanel
@@ -92,6 +98,7 @@ fun AppRoot(
     // 「选择/提取」动作展示的文本（弹出只读对话框）
     var extractText by remember { mutableStateOf<String?>(null) }
     var currentClipboard = LocalClipboardManager.current
+    val density = LocalDensity.current
 
     LaunchedEffect(Unit) {
         vm.scrollTo.collect { line ->
@@ -108,6 +115,12 @@ fun AppRoot(
         vm.saveAsRequest?.let { model ->
             onPickSaveAs(model)
             vm.saveAsRequest = null
+        }
+    }
+    LaunchedEffect(vm.openFileRequest) {
+        if (vm.openFileRequest) {
+            vm.openFileRequest = false
+            onPickSafFile()
         }
     }
 
@@ -133,9 +146,27 @@ fun AppRoot(
                 },
                 hasFileAccess = hasFileAccess,
                 onRequestFileAccess = onRequestFileAccess,
-                modifier = Modifier.width(300.dp)
+                fontScale = vm.fileTreeFontScale,
+                onFontScaleChange = { vm.updateFileTreeFontScale(it) },
+                modifier = Modifier
+                    .width(vm.leftPanelWidth.dp)
+                    .pinchZoom { zoom -> vm.updateFileTreeFontScale(vm.fileTreeFontScale * zoom) }
             )
-            Box(Modifier.width(1.dp).fillMaxSize().background(MaterialTheme.colorScheme.outline))
+            // 竖向分隔条：左右拖动改变左侧文件树宽度（双指放大缩小已在面板内部处理）
+            Box(
+                Modifier
+                    .width(6.dp)
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.outline)
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures { change, dx ->
+                            change.consume()
+                            vm.updateLeftPanelWidth(
+                                vm.leftPanelWidth + with(density) { dx.toDp().value }
+                            )
+                        }
+                    }
+            )
         }
 
         Column(modifier = Modifier.weight(1f).fillMaxSize()) {
@@ -158,8 +189,8 @@ fun AppRoot(
                 IconButton(onClick = { vm.newDocument() }) {
                     Icon(Icons.Default.Add, contentDescription = "新建")
                 }
-                IconButton(onClick = { vm.showLeftPanel() }) {
-                    Icon(painterResource(R.drawable.ic_folder_open), contentDescription = "打开")
+                IconButton(onClick = { vm.requestOpenFile() }) {
+                    Icon(painterResource(R.drawable.ic_folder_open), contentDescription = "打开文件（Ctrl+O）")
                 }
                 IconButton(onClick = { vm.saveActive() }) {
                     Icon(painterResource(R.drawable.ic_save), contentDescription = "保存")
@@ -261,19 +292,45 @@ fun AppRoot(
                                         change.consume()
                                         vm.updateResultsPanelWeight(vm.resultsPanelWeight - dy / areaHeightPx)
                                     }
-                                },
-                            contentAlignment = Alignment.Center
+                                }
                         ) {
+                            // 中部抓手（只调高度）
                             Box(
                                 modifier = Modifier
+                                    .align(Alignment.Center)
                                     .width(56.dp)
                                     .height(3.dp)
                                     .clip(RoundedCornerShape(2.dp))
                                     .background(MaterialTheme.colorScheme.outline)
                             )
+                            // 三窗交点抓手：位于分隔条最左端（左侧文件树 / 正文 / 结果 三窗交汇处）。
+                            // 左右拖动同时改变左侧树宽度，上下拖动同时改变结果面板高度。
+                            if (vm.leftPanel != MainViewModel.Panel.NONE) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .offset(x = (-4).dp)
+                                        .size(width = 20.dp, height = 12.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.75f))
+                                        .pointerInput(Unit) {
+                                            detectDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                vm.updateLeftPanelWidth(
+                                                    vm.leftPanelWidth + with(density) { dragAmount.x.toDp().value }
+                                                )
+                                                vm.updateResultsPanelWeight(
+                                                    vm.resultsPanelWeight - dragAmount.y / areaHeightPx
+                                                )
+                                            }
+                                        }
+                                )
+                            }
                         }
                         SearchResultsPanel(
                             vm = vm,
+                            fontScale = vm.resultsFontScale,
+                            onFontScaleChange = { vm.updateResultsFontScale(it) },
                             modifier = Modifier.height(with(density) { resultPx.toDp() })
                         )
                     }
@@ -422,14 +479,17 @@ fun AppRoot(
             onDismissRequest = { extractText = null },
             title = { Text("提取的行内容") },
             text = {
-                Text(
-                    text.ifEmpty { "（空行）" },
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(12.dp)
-                )
+                // 长按 / 拖动系统选择柄即可精确选取片段（蓝色高亮 + 水滴手柄，Android 原生样式）
+                SelectionContainer {
+                    Text(
+                        text.ifEmpty { "（空行）" },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(12.dp)
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -463,7 +523,8 @@ private fun EditorArea(
                 currentMatch = vm.currentMatch,
                 listState = listState,
                 scrollToFlow = vm.scrollTo,
-                onFontSizeChange = { size -> vm.updateSettings { it.copy(fontSize = size) } },
+                fontScale = vm.editorFontScale,
+                onFontScaleChange = { vm.updateEditorFontScale(it) },
                 onLongPressLine = onLongPressLine,
                 modifier = Modifier.fillMaxSize()
             )
@@ -488,7 +549,7 @@ private fun EmptyEditor(vm: MainViewModel) {
         Spacer(Modifier.height(24.dp))
         Button(onClick = { vm.newDocument() }) { Text("新建文档") }
         TextButton(onClick = { vm.showLeftPanel() }) { Text("打开左侧文件树") }
-        Text("快捷键：Ctrl+N 新建 / Ctrl+O 打开 / Ctrl+S 保存 / Ctrl+F 查找 / Ctrl+H 替换",
+        Text("快捷键：Ctrl+N 新建 · Ctrl+O 打开 · Ctrl+S 保存 · Ctrl+F 查找 · Ctrl+Shift+F 在文件中查找 · Ctrl+H 替换 · Ctrl+G 跳行 · Ctrl+Z/Y 撤销重做 · Ctrl+B 侧栏",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
