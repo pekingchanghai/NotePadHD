@@ -23,6 +23,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -97,6 +100,8 @@ fun AppRoot(
     var longPressLine by remember { mutableStateOf<Int?>(null) }
     // 「选择/提取」动作展示的文本（弹出只读对话框）
     var extractText by remember { mutableStateOf<String?>(null) }
+    // 「选择」动作：进入可选取片段的对话框（长按起点/拖动结束柄）
+    var selectLine by remember { mutableStateOf<Int?>(null) }
     var currentClipboard = LocalClipboardManager.current
     val density = LocalDensity.current
 
@@ -464,9 +469,8 @@ fun AppRoot(
                         longPressLine = null
                     }) { Text("提取") }
                     TextButton(onClick = {
-                        vm.gotoLine(line + 1)
+                        selectLine = line
                         longPressLine = null
-                        vm.toast("已定位并选中第 ${line + 1} 行")
                     }) { Text("选择") }
                 }
             }
@@ -499,6 +503,72 @@ fun AppRoot(
                 }) { Text("复制") }
             },
             dismissButton = { TextButton(onClick = { extractText = null }) { Text("关闭") } }
+        )
+    }
+
+    // ---- 选择：进入可触摸选取片段的对话框 ----
+    // 用 TextFieldState 承载文本，readOnly 下仍可长按并拖动蓝色选择柄；
+    // 读取 selection 得到用户选取的起止位置，只复制这一段而不是整行。
+    selectLine?.let { line ->
+        val raw = vm.activeTab?.getLine(line).orEmpty()
+        val tfState = rememberTextFieldState(raw)
+        val selection = tfState.selection
+        val picked = if (!selection.collapsed && raw.isNotEmpty()) {
+            raw.subSequence(
+                selection.min.coerceAtMost(raw.length),
+                selection.max.coerceAtMost(raw.length)
+            ).toString()
+        } else ""
+        AlertDialog(
+            onDismissRequest = { selectLine = null },
+            title = { Text("选择文字 · 第 ${line + 1} 行") },
+            text = {
+                Column {
+                    Text(
+                        "长按文字并拖动两端的蓝色选择柄，确定要选取文字的起点和终点。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(8.dp)
+                    ) {
+                        BasicTextField(
+                            state = tfState,
+                            readOnly = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            lineLimits = TextFieldLineLimits.MultiLine()
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "已选：${picked.ifEmpty { "（未选择）" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (picked.isNotEmpty()) {
+                        currentClipboard.setText(AnnotatedString(picked))
+                        vm.toast("已复制所选文字")
+                    } else {
+                        vm.toast("请先长按选择一段文字")
+                    }
+                    selectLine = null
+                }, enabled = picked.isNotEmpty()) { Text("复制所选") }
+            },
+            dismissButton = { TextButton(onClick = { selectLine = null }) { Text("关闭") } }
         )
     }
 }
